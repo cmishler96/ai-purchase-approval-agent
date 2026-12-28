@@ -32,6 +32,7 @@ function sampleRequests_() {
 }
 
 function seedSampleData() {
+  assertOwnerOrTrigger_();
   const form = getDemoForm_();
   sampleRequests_().forEach(r => {
     submitRequest_(form, r);
@@ -43,6 +44,7 @@ function seedSampleData() {
 
 /** Chris resubmits with the vendor filled in; the agent resumes the original Needs Info request. */
 function seedResubmission() {
+  assertOwnerOrTrigger_();
   const chris = sampleRequests_().find(r => r.name === 'Chris Patel');
   submitRequest_(getDemoForm_(), Object.assign({}, chris, { vendor: 'Cascade Facilities Group' }));
   console.log('Resubmitted Chris Patel\'s request with a vendor. It should move from Needs Info to Pending Approval.');
@@ -50,6 +52,7 @@ function seedResubmission() {
 
 /** Backdates "Routed At" on pending requests by 3 days so sendReminders() has something to nudge. */
 function simulateStaleRequests() {
+  assertOwnerOrTrigger_();
   const threeDaysAgo = new Date(Date.now() - 3 * 24 * 3600 * 1000);
   const pending = readRequests_().filter(r => r['Status'] === STATUS.PENDING);
   pending.forEach(r => updateRequest_(r['Request ID'], { 'Routed At': threeDaysAgo, 'Last Reminder': '' }));
@@ -61,6 +64,7 @@ function simulateStaleRequests() {
  * and trashes generated request PDFs. Trash is recoverable for 30 days.
  */
 function resetDemo() {
+  assertOwnerOrTrigger_();
   const form = getDemoForm_();
   form.deleteAllResponses();
   const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));

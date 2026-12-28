@@ -6,12 +6,12 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 > **Staff submit a purchase request on a form. The agent checks it's complete, codes it to the right budget line,
-> checks funds, routes it to the right approver with one-click Approve/Reject buttons, generates the paperwork, and
+> checks funds, routes it to the right approver with Approve/Reject buttons in the email, generates the paperwork, and
 > chases anyone who's holding it up.**
 
 A complete purchase-request workflow built on Google Forms, Sheets, and Docs, with Claude handling the judgment
-calls: which budget line, a plain-English summary, and red flags. Approvals happen from one-click email buttons backed
-by signed, single-use links. Routing thresholds, budgets, and approvers all live in a spreadsheet the client
+calls: which budget line, a plain-English summary, and red flags. Approvals happen from email buttons backed by signed,
+single-use links, with a confirmation page before anything is recorded. Routing thresholds, budgets, and approvers all live in a spreadsheet the client
 controls.
 
 ---
@@ -26,7 +26,7 @@ controls.
 | 💰 **Checks funds** | Compares against remaining budget; over-budget requests are still routed but clearly flagged |
 | ✅ **Routes** | Approver(s) by amount tier: one approver, or two in sequence for large purchases |
 | 📄 **Paperwork** | Generates a request PDF from a Google Doc template |
-| 🖱️ **One-click decisions** | Approve / Reject buttons in email; budget updates on final approval |
+| 🖱️ **Decisions by email** | Approve / Reject buttons in email, then one button to confirm; budget updates on final approval |
 | ⏰ **Chases** | A daily reminder goes to whoever has held a request for more than 48 hours |
 | 📊 **Dashboard** | Live counts by status, approved spend by budget line, average approval time |
 
@@ -58,11 +58,19 @@ deterministic code driven by the spreadsheet.
   in Script Properties. Links can't be forged or edited (for example, by flipping `approve` to `reject`).
 - The web app also checks that it's **that step's turn**: step 2 can't approve before step 1.
 - Links are **single-use**. A second click shows "Already decided" and changes nothing.
+- **Opening a link records nothing.** It shows the request and a confirm button, so link previews and email scanners
+  can't approve anything by loading the page.
+- **Anyone who has a link can use it**, so approval emails shouldn't be forwarded. If your approvers are all in one
+  Google Workspace domain, set the Script Property `REQUIRE_APPROVER_LOGIN` to `true` to accept a decision only from
+  the approver's own account.
+- The script's other public functions run only for the owner and the project's own triggers.
+
+`node test/approval-links.test.js` checks these rules with stand-ins for Google's services.
 
 ## Tech stack
 
-- **Google Apps Script** (V8): Forms, Sheets, Docs, Drive, MailApp, installable triggers, **web app** (`doGet`) for
-  approvals
+- **Google Apps Script** (V8): Forms, Sheets, Docs, Drive, MailApp, installable triggers, **web app** (`doGet`, `doPost`)
+  for approvals
 - **Claude API**: `claude-sonnet-5-5` with structured outputs (budget line as an enum built from the Budget tab) and
   server-side refusal fallback
 - **clasp** for development, push, and web-app deployment

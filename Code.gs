@@ -1,6 +1,6 @@
 /**
  * Purchase Approval Agent
- * See SPEC.md. Entry points: setup() (Setup.gs), handleSubmission(e) (form trigger), doGet(e) (web app),
+ * See SPEC.md. Entry points: setup() (Setup.gs), handleSubmission(e) (form trigger), doGet(e)/doPost(e) (web app),
  * sendReminders() (daily trigger), plus demo helpers in SampleData.gs.
  */
 
@@ -63,6 +63,7 @@ const HEADERS = {
 
 /** Installable form-submit trigger target (spreadsheet trigger, so e.namedValues is set). */
 function handleSubmission(e) {
+  assertOwnerOrTrigger_(e);
   if (!e || !e.namedValues) throw new Error('handleSubmission runs from the form-submit trigger. Use seedSampleData() to test.');
   const lock = LockService.getScriptLock();
   lock.waitLock(CONFIG.LOCK_WAIT_MS);
@@ -198,52 +199,100 @@ function similar_(a, b) {
 // Approval web app
 // ---------------------------------------------------------------------------
 
+/**
+ * Opening an emailed link only shows a confirmation page. Nothing is recorded until the person presses the
+ * button on it, so link previews and email scanners can't approve anything.
+ */
 function doGet(e) {
-  const p = (e && e.parameter) || {};
-  const id = p.id, action = p.action, step = Number(p.step), token = p.token;
-  if (!id || ['approve', 'reject'].indexOf(action) === -1 || [1, 2].indexOf(step) === -1 || !token) {
-    return page_('Invalid link', 'This approval link is incomplete.', 'error');
-  }
+  const d = checkDecision_((e && e.parameter) || {});
+  return d.page || confirmPage_(d);
+}
 
+/** The confirmation page's button. Repeats every check, then records the decision. */
+function doPost(e) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    const req = getRequest_(id);
-    if (!req) return page_('Not found', `Request ${id} does not exist.`, 'error');
-
-    const approver = req['Approver ' + step];
-    if (!approver || !verifyToken_(id, approver, step, action, token)) {
-      return page_('Link not valid', 'This approval link is not valid or has been replaced.', 'error');
-    }
-    if (req['Decision ' + step]) {
-      return page_('Already decided',
-        `You already ${String(req['Decision ' + step]).toLowerCase()} ${id}. No changes were made. Current status: ${req['Status']}.`, 'info');
-    }
-    if (req['Status'] !== STATUS.PENDING) {
-      return page_('Already decided', `${id} is ${req['Status']}. No changes were made.`, 'info');
-    }
-    if (currentStep_(req) !== step) {
-      return page_('Not your turn yet', `${id} is still waiting on step 1 approval. No changes were made.`, 'info');
-    }
-
-    recordDecision_(id, step, action);
-
-    if (action === 'reject') {
-      setStatus_(id, STATUS.REJECTED);
-      notifyRequester_(id, 'rejected');
-      return page_('Rejected', `${id} has been rejected. The requester has been notified.`, 'rejected');
-    }
-    if (step === 1 && req['Approver 2']) {
-      emailApprover_(id, 2, false);
-      return page_('Approved — sent to step 2', `${id} is approved at step 1 and has been routed to ${req['Approver 2']} for final approval.`, 'approved');
-    }
-    setStatus_(id, STATUS.APPROVED);
-    if (req['Budget Line']) addSpend_(req['Budget Line'], Number(req['Amount']));
-    notifyRequester_(id, 'approved');
-    return page_('Approved', `${id} is fully approved. The requester has been notified and the budget updated.`, 'approved');
+    const d = checkDecision_((e && e.parameter) || {});
+    return d.page || applyDecision_(d);
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Validates a link without changing anything. Returns { page } if refused, else { id, step, action, token, req }. */
+function checkDecision_(p) {
+  const id = p.id, action = p.action, step = Number(p.step), token = p.token;
+  const refuse = (title, msg, kind) => ({ page: page_(title, msg, kind) });
+  if (!id || ['approve', 'reject'].indexOf(action) === -1 || [1, 2].indexOf(step) === -1 || !token) {
+    return refuse('Invalid link', 'This approval link is incomplete.', 'error');
+  }
+  const req = getRequest_(id);
+  if (!req) return refuse('Not found', `Request ${id} does not exist.`, 'error');
+
+  const approver = req['Approver ' + step];
+  if (!approver || !verifyToken_(id, approver, step, action, token)) {
+    return refuse('Link not valid', 'This approval link is not valid or has been replaced.', 'error');
+  }
+  if (approverLoginRequired_() && !sameEmail_(Session.getActiveUser().getEmail(), approver)) {
+    return refuse('Wrong account', `Only ${approver} can decide this request. Sign in with that account and open the link again.`, 'error');
+  }
+  if (req['Decision ' + step]) {
+    return refuse('Already decided',
+      `Step ${step} of ${id} was already ${String(req['Decision ' + step]).toLowerCase()}. No changes were made. Current status: ${req['Status']}.`, 'info');
+  }
+  if (req['Status'] !== STATUS.PENDING) {
+    return refuse('Already decided', `${id} is ${req['Status']}. No changes were made.`, 'info');
+  }
+  if (currentStep_(req) !== step) {
+    return refuse('Not your turn yet', `${id} is still waiting on step 1 approval. No changes were made.`, 'info');
+  }
+  return { id: id, step: step, action: action, token: token, req: req };
+}
+
+function applyDecision_(d) {
+  const id = d.id, step = d.step, req = d.req;
+  recordDecision_(id, step, d.action);
+
+  if (d.action === 'reject') {
+    setStatus_(id, STATUS.REJECTED);
+    notifyRequester_(id, 'rejected');
+    return page_('Rejected', `${id} has been rejected. The requester has been notified.`, 'rejected');
+  }
+  if (step === 1 && req['Approver 2']) {
+    emailApprover_(id, 2, false);
+    return page_('Approved — sent to step 2', `${id} is approved at step 1 and has been routed to ${req['Approver 2']} for final approval.`, 'approved');
+  }
+  setStatus_(id, STATUS.APPROVED);
+  if (req['Budget Line']) addSpend_(req['Budget Line'], Number(req['Amount']));
+  notifyRequester_(id, 'approved');
+  return page_('Approved', `${id} is fully approved. The requester has been notified and the budget updated.`, 'approved');
+}
+
+/**
+ * Optional: Script Property REQUIRE_APPROVER_LOGIN = true accepts a decision only from the approver's own Google
+ * account. Google shares the visitor's email with the script only inside the owner's Workspace domain, so leave it
+ * off elsewhere (including the demo, where approvers are plus-addresses).
+ */
+function approverLoginRequired_() {
+  return String(PropertiesService.getScriptProperties().getProperty('REQUIRE_APPROVER_LOGIN')).toLowerCase() === 'true';
+}
+
+function sameEmail_(a, b) {
+  const norm = s => String(s || '').trim().toLowerCase();
+  return norm(a) !== '' && norm(a) === norm(b);
+}
+
+/**
+ * Any page this web app serves can call the script's public functions through google.script.run, and they would run
+ * as the owner. So each public function first checks that it was started by one of this project's own triggers or by
+ * the owner.
+ */
+function assertOwnerOrTrigger_(e) {
+  const uid = e && e.triggerUid ? String(e.triggerUid) : '';
+  if (uid && ScriptApp.getProjectTriggers().some(t => String(t.getUniqueId()) === uid)) return;
+  if (sameEmail_(Session.getActiveUser().getEmail(), ownerEmail_())) return;
+  throw new Error('Not allowed.');
 }
 
 /** Step awaiting a decision: 1 until approver 1 decides, then 2. */
@@ -277,6 +326,26 @@ function verifyToken_(id, email, step, action, token) {
 function getWebAppUrl_() {
   return PropertiesService.getScriptProperties().getProperty('WEBAPP_URL') ||
     (typeof WEBAPP_URL_DEFAULT !== 'undefined' ? WEBAPP_URL_DEFAULT : '') || '';
+}
+
+/** Shows what is about to be decided, with one button that posts back to doPost. */
+function confirmPage_(d) {
+  const approve = d.action === 'approve';
+  const field = (name, value) => `<input type="hidden" name="${name}" value="${esc_(value)}">`;
+  const row = (k, v) => `<tr><th style="padding:6px 10px;text-align:left;color:#5f6368;vertical-align:top">${k}</th>` +
+    `<td style="padding:6px 10px">${esc_(v)}</td></tr>`;
+  return HtmlService.createHtmlOutput(
+    `<div style="font-family:Arial,sans-serif;max-width:480px;margin:40px auto;padding:24px">` +
+    `<h2 style="margin:0 0 12px">${approve ? 'Approve' : 'Reject'} ${esc_(d.id)}?</h2>` +
+    `<table style="border-collapse:collapse;margin:0 0 20px;font-size:15px">` +
+    row('Item', d.req['Description']) + row('Vendor', d.req['Vendor']) + row('Amount', money_(d.req['Amount'])) +
+    row('Requester', d.req['Requester']) + row('Deciding as', d.req['Approver ' + d.step]) + `</table>` +
+    `<form method="post" action="${esc_(getWebAppUrl_())}" target="_top">` +
+    field('id', d.id) + field('step', d.step) + field('action', d.action) + field('token', d.token) +
+    `<button type="submit" style="padding:12px 28px;border:0;border-radius:6px;font-size:15px;font-weight:bold;color:#fff;` +
+    `cursor:pointer;background:${approve ? '#188038' : '#c5221f'}">Confirm ${approve ? 'approval' : 'rejection'}</button></form>` +
+    `<p style="color:#5f6368;font-size:13px;margin:16px 0 0">Nothing is recorded until you confirm. To leave it undecided, close this page.</p></div>`
+  ).setTitle('Purchase approval').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 function page_(title, msg, kind) {
@@ -341,7 +410,8 @@ function emailApprover_(id, step, isReminder) {
     `</table>` +
     `<p style="margin:0 0 20px">${btn(approve, 'Approve', '#188038')}${btn(reject, 'Reject', '#c5221f')}</p>` +
     (req['PDF Link'] ? `<p><a href="${esc_(req['PDF Link'])}">View request PDF</a></p>` : '') +
-    `<p style="color:#9aa0a6;font-size:12px">Each button works once and only for you. Sent by the Purchase Approval Agent.</p></div>`;
+    `<p style="color:#9aa0a6;font-size:12px">Each button opens a page where you confirm. Please don't forward this email: ` +
+    `the links work for anyone who has them. Sent by the Purchase Approval Agent.</p></div>`;
 
   const subject = `${isReminder ? 'Reminder: ' : ''}Approval needed: ${id} — ${money_(req['Amount'])} ${req['Vendor']}`;
   const plain = `${id} needs your approval (${money_(req['Amount'])}, ${req['Description']}).\nApprove: ${approve}\nReject: ${reject}`;
@@ -413,7 +483,8 @@ function safeSend_(to, subject, plain, html) {
 // ---------------------------------------------------------------------------
 
 /** Daily: nudge the current approver on requests waiting > REMINDER_HOURS at their step; max one per day. */
-function sendReminders() {
+function sendReminders(e) {
+  assertOwnerOrTrigger_(e);
   const now = new Date();
   const today = Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   let sent = 0;

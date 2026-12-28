@@ -1,5 +1,16 @@
 # Changelog — Demo 03 Purchase Approval Agent
 
+## 2026-12-28 — Safer approval links
+
+- Opening an Approve or Reject link now shows a confirmation page and changes nothing. The decision is recorded by a
+  POST from that page's button (`doPost`), which repeats every check. Links already sent keep working.
+- The approval email no longer says a button works "only for you". It asks approvers not to forward it.
+- New optional Script Property `REQUIRE_APPROVER_LOGIN`: only the approver's own Google account can decide. It needs
+  everyone to be in the owner's Workspace domain, so it's off by default.
+- `setup`, `handleSubmission`, `sendReminders` and the demo helpers now refuse to run unless the owner or one of the
+  project's own triggers starts them. Before this, someone with the web app URL could have called them from the page.
+- Added `test/approval-links.test.js`.
+
 ## 2026-11-21 — Initial release
 
 ### Features

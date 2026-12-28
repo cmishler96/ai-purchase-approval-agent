@@ -2,7 +2,7 @@
 
 ## Pitch
 "Staff submit a purchase request on a form. The agent checks it's complete, codes it to the
-right budget line, checks funds, routes it to the right approver with one-click
+right budget line, checks funds, routes it to the right approver with emailed
 Approve/Reject buttons, generates the paperwork, and chases anyone who's holding it up."
 
 ## Demo story
@@ -13,13 +13,13 @@ Approve/Reject buttons, generates the paperwork, and chases anyone who's holding
    - Asks Claude to pick a budget line and write a one-line justification summary.
    - Checks `Budget` tab remaining funds. If insufficient, it flags the request and still routes it, marked "over budget".
    - Picks approver(s) by amount tier, generates a request PDF from a Doc template, and emails the approver with Approve / Reject links.
-3. Approver clicks Approve. The web app records the decision, timestamps it, advances to the next tier or completes, notifies the requester, and deducts from the budget.
+3. Approver clicks Approve and confirms on the page that opens. The web app records the decision, timestamps it, advances to the next tier or completes, notifies the requester, and deducts from the budget.
 4. Daily reminder trigger nudges approvers on requests pending > 48h.
 5. `Requests` sheet shows the full status trail. The dashboard tab shows counts by status and spend by budget line.
 
 ## Architecture
 - Form → linked Sheet → installable `onFormSubmit` trigger → `handleSubmission(e)`
-- Web app (`doGet`) handles `?id=<requestId>&action=approve|reject&token=<hmac>`
+- Web app: `doGet` shows a confirmation page for `?id=<requestId>&step=1|2&action=approve|reject&token=<hmac>`; `doPost` records the decision
 - Daily trigger 8:00 AM → `sendReminders()`
 - AI: Claude for budget-line classification + summary; all routing/thresholds are deterministic code
 

@@ -4,6 +4,7 @@
  */
 
 function setup() {
+  assertOwnerOrTrigger_();
   const props = PropertiesService.getScriptProperties();
   const ss = getOrCreateSpreadsheet_();
   const form = getOrCreateForm_(ss);
